@@ -369,6 +369,56 @@ test('提示文案的当前时段跟随法定节假日（客户端与 Host 同�
   assert.match(workdayTree.children[0].props['aria-label'], /currentNew · peak/)
 })
 
+test('2027 年节假日下提示时段跟随法定节假日', async () => {
+  const holiday = Date.UTC(2027, 0, 1, 2) // 2027-01-01 北京 10:00（周五，元旦），节假日空闲
+  const workday = Date.UTC(2027, 0, 4, 2) // 2027-01-04 北京 10:00（周一），节后高峰
+  const makeView = () => ({
+    complete: true,
+    cost: 1,
+    costUsd: 0.2,
+    tokens: {},
+    byModel: [],
+    latest: { model: 'deepseek-flash', rate: null, rateUsd: null },
+  })
+
+  const holidayHarness = createHarness()
+  createPlugin(await loadBundle({ dateNow: holiday })).apply(holidayHarness.ctx)
+  const holidayBadge = holidayHarness.slots.faceOf('conversation.input.right')
+  const holidayTree = holidayBadge.component(composeProps(holidayBadge.options.inject(), {
+    useProjection: makeView,
+    useSession: (select) => select({ running: false }),
+    t: (key) => key,
+  }))
+  assert.match(holidayTree.children[0].props['aria-label'], /currentNew · offpeak/)
+
+  const workdayHarness = createHarness()
+  createPlugin(await loadBundle({ dateNow: workday })).apply(workdayHarness.ctx)
+  const workdayBadge = workdayHarness.slots.faceOf('conversation.input.right')
+  const workdayTree = workdayBadge.component(composeProps(workdayBadge.options.inject(), {
+    useProjection: makeView,
+    useSession: (select) => select({ running: false }),
+    t: (key) => key,
+  }))
+  assert.match(workdayTree.children[0].props['aria-label'], /currentNew · peak/)
+})
+
+test('悬浮提示 portal 到 document.body（DSH 0.4 composer 槽要求）', async () => {
+  const { ctx, slots } = createHarness({ snapshot: READY_CNY })
+  createPlugin(await loadBundle()).apply(ctx)
+
+  const badge = slots.faceOf('conversation.input.right')
+  const view = { complete: true, cost: 1, costUsd: 0.2, tokens: {}, byModel: [], latest: null }
+  const tree = badge.component(composeProps(badge.options.inject(), {
+    useProjection: () => view,
+    useSession: (select) => select({ running: false }),
+    t: (key) => key,
+  }))
+
+  // DSH 0.4 的 docked composer 会裁剪/压住固定定位浮层；Tooltip 默认 portal=false。
+  assert.equal(tree.props.portal, true)
+  assert.equal(tree.props.side, 'top')
+})
+
 test('悬浮提示只有两行：当前模型 + 它的价格（用量明细已移除）', async () => {
   const { ctx, slots } = createHarness({ snapshot: READY_CNY })
   createPlugin(await loadBundle()).apply(ctx)

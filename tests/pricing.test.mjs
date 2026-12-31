@@ -165,6 +165,71 @@ test('节假日走空闲价卡，节前节后同一时刻走高峰价卡', () =>
   })
 })
 
+test('2027 年法定节假日（含工作日）全天按空闲时段', () => {
+  // 以下时刻均为北京时间 10:00（本应落在高峰窗口 9:00-12:00 内）。
+  const at = (month, day) => Date.UTC(2027, month - 1, day, 2)
+  // 元旦 01-01（周五）~ 01-03；节前 2026-12-31（周四）与节后 01-04（周一）高峰。
+  assert.equal(isPeakAt(at(1, 1)), false)
+  assert.equal(isPeakAt(at(1, 3)), false)
+  assert.equal(isPeakAt(Date.UTC(2026, 11, 31, 2)), true)
+  assert.equal(isPeakAt(at(1, 4)), true)
+  // 春节 02-05（周五）~ 02-13（周六）；节前 02-04 与节后 02-15 高峰，
+  // 02-14（周日）调休上班仍按周末规则空闲。
+  assert.equal(isPeakAt(at(2, 5)), false)
+  assert.equal(isPeakAt(at(2, 13)), false)
+  assert.equal(isPeakAt(at(2, 4)), true)
+  assert.equal(isPeakAt(at(2, 15)), true)
+  assert.equal(isPeakAt(at(2, 14)), false)
+  // 清明 04-03 ~ 04-05；节前 04-02、节后 04-06 高峰。
+  assert.equal(isPeakAt(at(4, 3)), false)
+  assert.equal(isPeakAt(at(4, 5)), false)
+  assert.equal(isPeakAt(at(4, 2)), true)
+  assert.equal(isPeakAt(at(4, 6)), true)
+  // 劳动节 05-01 ~ 05-05；节前 04-30、节后 05-06 高峰；05-08（周六）调休上班仍空闲。
+  assert.equal(isPeakAt(at(5, 1)), false)
+  assert.equal(isPeakAt(at(5, 5)), false)
+  assert.equal(isPeakAt(at(4, 30)), true)
+  assert.equal(isPeakAt(at(5, 6)), true)
+  assert.equal(isPeakAt(at(5, 8)), false)
+  // 端午 06-09（周三）单日；节前 06-08、节后 06-10 高峰。
+  assert.equal(isPeakAt(at(6, 9)), false)
+  assert.equal(isPeakAt(at(6, 8)), true)
+  assert.equal(isPeakAt(at(6, 10)), true)
+  // 中秋 09-15（周三）单日；节前 09-14、节后 09-16 高峰；09-26（周日）调休上班仍空闲。
+  assert.equal(isPeakAt(at(9, 15)), false)
+  assert.equal(isPeakAt(at(9, 14)), true)
+  assert.equal(isPeakAt(at(9, 16)), true)
+  assert.equal(isPeakAt(at(9, 26)), false)
+  // 国庆 10-01（周五）~ 10-07（周四）；节前 09-30、节后 10-08 高峰；
+  // 10-09（周六）调休上班仍空闲。
+  assert.equal(isPeakAt(at(10, 1)), false)
+  assert.equal(isPeakAt(at(10, 7)), false)
+  assert.equal(isPeakAt(at(9, 30)), true)
+  assert.equal(isPeakAt(at(10, 8)), true)
+  assert.equal(isPeakAt(at(10, 9)), false)
+})
+
+test('2027 年节假日判定覆盖七个放假区间且不误伤调休周末', () => {
+  const bjDay = (month, day) => Date.UTC(2027, month - 1, day, 2) // 北京 10:00
+  for (const [month, day] of [
+    [1, 1], [1, 3],
+    [2, 5], [2, 13],
+    [4, 3], [4, 5],
+    [5, 1], [5, 5],
+    [6, 9],
+    [9, 15],
+    [10, 1], [10, 7],
+  ]) {
+    assert.equal(isChineseHoliday(bjDay(month, day)), true, `${month}-${day} 应为节假日`)
+  }
+  for (const [month, day] of [
+    [1, 4], [2, 4], [2, 14], [4, 2], [4, 6],
+    [5, 8], [6, 8], [9, 14], [10, 8], [10, 9],
+  ]) {
+    assert.equal(isChineseHoliday(bjDay(month, day)), false, `${month}-${day} 不应登记为节假日`)
+  }
+})
+
 test('2026-09-10 04:00 UTC 起 Flash 使用降价后的新价卡', () => {
   assert.equal(EFFECTIVE_AT_MS_2, Date.UTC(2026, 8, 10, 4, 0, 0))
   // 同一高峰时刻（北京 10:00，周四/周五）跨越降价生效点：Flash 降价，Pro 不变。
@@ -454,6 +519,24 @@ test('同一会话跨降价点：前段用旧价卡、后段用新价卡', () =>
 test('节假日高峰窗口内的请求按空闲价折叠', () => {
   let state = costLogProjection.init()
   const at = Date.UTC(2026, 9, 1, 2) // 2026-10-01（国庆）北京 10:00，本应是高峰窗口
+  state = costLogProjection.apply(state, event('request/header', 0, at - 10, {
+    header: { config: { provider: 'deepseek-official', model: 'deepseek-flash' }, reason: 'initial' },
+  }))
+  state = costLogProjection.apply(state, event('assistant/message', 1, at, {
+    turn: 1,
+    step: 1,
+    message: { source: { kind: 'model', provider: 'deepseek-official', model: 'deepseek-flash' } },
+    usage: usage(1_000_000, 1_000_000),
+  }))
+  const value = costLogProjection.wire.view(state)
+  assert.equal(value.cost, 5) // 空闲：未命中 1 + 输出 4 元
+  assert.equal(value.costUsd, 0.75)
+  assert.equal(value.latest.rate.mode, 'offpeak')
+})
+
+test('2027 年元旦高峰窗口内的请求按空闲价折叠', () => {
+  let state = costLogProjection.init()
+  const at = Date.UTC(2027, 0, 1, 2) // 2027-01-01（元旦，周五）北京 10:00，本应是高峰窗口
   state = costLogProjection.apply(state, event('request/header', 0, at - 10, {
     header: { config: { provider: 'deepseek-official', model: 'deepseek-flash' }, reason: 'initial' },
   }))
