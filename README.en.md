@@ -1,8 +1,8 @@
 # dsh-cost-log
 
-A DSH plugin that displays the **current conversation cost and token usage** next to the input box.
+A DSH plugin that displays the current conversation's **cost, quota usage, and token usage** next to the input box.
 
-It automatically calculates costs according to DeepSeek's official pricing, including different rates for **weekday daytime, nights, weekends, and public holidays**.
+Historical messages are included in the calculation, and DeepSeek official pricing is applied by date and time.
 
 Historical messages are included in the calculation.
 
@@ -20,11 +20,21 @@ Historical messages are included in the calculation.
 * 💱 Support CNY / USD display
 
   * Settings → General → Cost Currency
-* `≈` means the amount covers only the priced part
+* 🧮 OpenCode pay-as-you-go amounts and OpenCode Go quota percentages
+* `≈` means the amount or percentage covers only the priced part
 
 ## Pricing Scope
 
-Costs are calculated only for DSH's built-in official DeepSeek models — both the API-key route and the signed-in account route. Calls outside that scope are not priced, and the badge marks the amount with `≈` to show it covers only the priced part.
+Only DeepSeek models are priced, by the route that served them:
+
+* **DSH built-in official routes** (`deepseek-official`, `deepseek-account`): DeepSeek official prices with peak/off-peak periods; follows the Cost Currency setting.
+* **OpenCode Go** (`opencode-go`, subscription quota): converted from OpenCode's official Go prices into a **monthly-allowance percentage**; choose Go / Go Plus / Go Teams in Settings → General → OpenCode Go Plan.
+* **OpenCode pay-as-you-go** (`opencode`, including free models): shown as an amount using OpenCode's official USD prices.
+
+OpenCode publishes USD prices only, so conversations that involve OpenCode are shown in USD. The OpenCode Go percentage is this conversation's share of the selected plan's monthly allowance, not the account's remaining balance. When a conversation mixes quota-based models with pay-as-you-go or official-route models, the amount (USD) is shown instead.
+
+Other models are not priced, and the UI marks the amount (or percentage) with `≈` to show it covers only the priced part.
+
 
 ## Installation
 

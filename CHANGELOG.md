@@ -2,6 +2,20 @@
 
 本项目遵循语义化版本：功能不变、仅跟随 DeepSeek 官方价格变化或 DSH 接口变化时递增补丁号。
 
+## 1.1.0
+
+兼容 OpenCode 平台的全部计价模式（价目取自 OpenCode 官方模型目录，2027-01-01 核对）。
+
+### 新增：OpenCode 平台计价
+
+- **OpenCode Go**（`opencode-go`，订阅额度制）：支持 `deepseek-v4.1-flash`、`deepseek-v4.1-flash-fast`、`deepseek-v4-pro`。按官方 Go 价目（工作日 UTC 高峰时段 2×，不排除中国法定节假日）计算等值消耗，再按所选套餐（Go / Go Plus / Go Teams）各模型月额度折算月额度百分比；多模型共用额度时，各模型占比相加。
+- **OpenCode 按量**（`opencode`，Zen / Console）：支持 `deepseek-v4.1-flash`、`deepseek-v4.1-flash-fast`、`deepseek-v4.1-flash-ultra-fast`、`deepseek-v4-pro` 与免费模型 `deepseek-v4.1-flash-free`；固定 USD 价、无峰谷倍率。
+- **显示规则**：全部调用都是 OpenCode Go 时，徽标显示「额度 x%」；存在任何按量或官方直连调用（模型混用）时优先显示金额；涉及 OpenCode 的会话按 USD 显示（OpenCode 仅公布美元价），金额合并额度等值美元与按量费用。
+- 设置 → 通用新增「OpenCode Go 套餐」选择行。
+- 悬停提示：OpenCode Go 显示官方 USD 价卡与月额度百分比；OpenCode 按量显示 USD 价卡，免费模型标「免费」。
+- `stateVersion` 6 → 7，旧缓存重算。
+- 测试新增 14 项，全量 74 项通过。
+
 ## 1.0.4
 
 补充 2027 年法定节假日计价口径，并修复 DSH 0.4 下悬停提示不显示。

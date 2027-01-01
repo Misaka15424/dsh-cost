@@ -21,6 +21,7 @@ const SLOT_KINDS = {
 
 const READY_USD = { status: 'ready', value: { currency: 'USD' }, writable: true }
 const READY_CNY = { status: 'ready', value: { currency: 'CNY' }, writable: true }
+const READY_GO_PLUS = { status: 'ready', value: { currency: 'CNY', goPlan: 'go-plus' }, writable: true }
 const UNAVAILABLE = { status: 'unavailable', value: undefined, writable: false }
 
 function createReact() {
@@ -214,12 +215,12 @@ test('manifest 声明的客户端注入是字符串数组并覆盖所用插槽�
   }
 })
 
-test('注册两个 list 槽（徽标 + 通用设置行），不再触碰 keyed 的 settings.plugin.item', async () => {
+test('注册 list 槽（徽标 + 货币行 + Go 套餐行），不再触碰 keyed 的 settings.plugin.item', async () => {
   const { ctx, slots, dictionaries } = createHarness()
   createPlugin(await loadBundle()).apply(ctx)
 
   const names = slots.registrations.map((entry) => entry.name)
-  assert.deepEqual(names, ['conversation.input.right', 'settings.general.item'])
+  assert.deepEqual(names, ['conversation.input.right', 'settings.general.item', 'settings.general.item'])
   assert.ok(!names.includes('settings.plugin.item'))
 
   const badge = slots.faceOf('conversation.input.right')
@@ -232,6 +233,11 @@ test('注册两个 list 槽（徽标 + 通用设置行），不再触碰 keyed �
   assert.equal(row.options.id, 'cost-log-currency')
   assert.equal(row.options.order, 30)
   assert.equal(row.options.locale, 'costLog')
+  const planRow = slots.registrations.find((entry) => entry.options.id === 'cost-log-goplan')
+  assert.ok(planRow !== undefined)
+  assert.equal(planRow.name, 'settings.general.item')
+  assert.equal(planRow.options.order, 31)
+  assert.equal(planRow.options.locale, 'costLog')
 
   // 两行文案共用 costLog 命名空间，中英字典键必须一一对应。
   assert.equal(dictionaries.length, 1)
@@ -261,7 +267,7 @@ test('缺少设置服务时徽标照常，设置行注册但自行渲染 null', 
 
   assert.deepEqual(
     slots.registrations.map((entry) => entry.name),
-    ['conversation.input.right', 'settings.general.item'],
+    ['conversation.input.right', 'settings.general.item', 'settings.general.item'],
   )
 
   const badge = slots.faceOf('conversation.input.right')
@@ -275,6 +281,8 @@ test('缺少设置服务时徽标照常，设置行注册但自行渲染 null', 
 
   const row = slots.faceOf('settings.general.item')
   assert.equal(row.component(composeProps(row.options.inject(), { t: (key) => key })), null)
+  const planRow = slots.registrations.find((entry) => entry.options.id === 'cost-log-goplan')
+  assert.equal(planRow.component(composeProps(planRow.options.inject(), { t: (key) => key })), null)
 })
 
 test('设置服务晚于插件就绪时，货币行仍会出现（0.2 的 ui-settings 顺序）', async () => {
@@ -570,4 +578,194 @@ test('命名空间不可用时设置行不占用设置页，且选择器禁用',
   const menu = menuOf(tree)
   assert.equal(menu.props.anchor.props.disabled, true)
   assert.equal(menu.props.selectedId, 'CNY')
+})
+
+test('OpenCode Go 徽标按所选套餐档位显示月额度百分比', async () => {
+  const quotaView = {
+    complete: true,
+    cost: 0,
+    costUsd: 0.75,
+    mode: 'quota',
+    hasOpenCode: true,
+    quota: { usageUsd: 0.75, percentByPlan: { go: 0.75, 'go-plus': 0.375, 'go-teams': 0.7142857143 } },
+    tokens: {},
+    byModel: [],
+    latest: {
+      provider: 'opencode-go',
+      model: 'deepseek-v4.1-flash',
+      time: 1798804800000,
+      billing: 'opencode-go',
+      rate: null,
+      rateUsd: { mode: 'offpeak', inputHit: 0.003, inputMiss: 0.15, output: 0.6 },
+    },
+  }
+  const goHarness = createHarness({ snapshot: { status: 'ready', value: { currency: 'CNY', goPlan: 'go' }, writable: true } })
+  createPlugin(await loadBundle()).apply(goHarness.ctx)
+  const goBadge = goHarness.slots.faceOf('conversation.input.right')
+  const goTree = goBadge.component(composeProps(goBadge.options.inject(), {
+    useProjection: () => quotaView,
+    useSession: (select) => select({ running: false }),
+    t: (key) => key,
+  }))
+  assert.equal(amountText(goTree), 'quotaPrefix 0.75%')
+  assert.equal(goTree.children[0].props['data-mode'], 'quota')
+  assert.equal(
+    goTree.children[0].props['aria-label'],
+    'model deepseek-v4.1-flash\n'
+      + 'providerOpenCodeGo · offpeak · rateHit $0.003/M · rateMiss $0.15/M · rateOutput $0.6/M\n'
+      + 'goAllowanceUsed 0.75% · plan.go',
+  )
+
+  const plusHarness = createHarness({ snapshot: READY_GO_PLUS })
+  createPlugin(await loadBundle()).apply(plusHarness.ctx)
+  const plusBadge = plusHarness.slots.faceOf('conversation.input.right')
+  const plusTree = plusBadge.component(composeProps(plusBadge.options.inject(), {
+    useProjection: () => quotaView,
+    useSession: (select) => select({ running: false }),
+    t: (key) => key,
+  }))
+  assert.equal(amountText(plusTree), 'quotaPrefix 0.38%')
+  assert.match(plusTree.children[0].props['aria-label'], /goAllowanceUsed 0\.38% · plan\.go-plus$/)
+  // 即使货币设的是 CNY，OpenCode 额度仍按 USD 价卡展示。
+  assert.match(plusTree.children[0].props['aria-label'], /rateHit \$0\.003\/M/)
+})
+
+test('OpenCode Go 额度百分比在存在未计价模型时带 ≈ 前缀', async () => {
+  const { ctx, slots } = createHarness({ snapshot: READY_CNY })
+  createPlugin(await loadBundle()).apply(ctx)
+  const badge = slots.faceOf('conversation.input.right')
+  const view = {
+    complete: false,
+    mode: 'quota',
+    hasOpenCode: true,
+    cost: 0,
+    costUsd: 0.75,
+    quota: { usageUsd: 0.75, percentByPlan: { go: 0.75, 'go-plus': 0.375, 'go-teams': 0.7142857143 } },
+    tokens: {},
+    byModel: [],
+    latest: {
+      provider: 'opencode-go',
+      model: 'deepseek-v4.1-flash',
+      billing: 'opencode-go',
+      rate: null,
+      rateUsd: { mode: 'peak', inputHit: 0.006, inputMiss: 0.3, output: 1.2 },
+    },
+  }
+  const tree = badge.component(composeProps(badge.options.inject(), {
+    useProjection: () => view,
+    useSession: (select) => select({ running: false }),
+    t: (key) => key,
+  }))
+  assert.equal(amountText(tree), '≈quotaPrefix 0.75%')
+  assert.equal(tree.children[0].props['data-complete'], 'false')
+})
+
+test('OpenCode 按量按 USD 金额显示与提示（即使设置货币为 CNY）', async () => {
+  const { ctx, slots } = createHarness({ snapshot: READY_CNY })
+  createPlugin(await loadBundle()).apply(ctx)
+  const badge = slots.faceOf('conversation.input.right')
+  const view = {
+    complete: true,
+    cost: 0,
+    costUsd: 0.6,
+    mode: 'money',
+    hasOpenCode: true,
+    quota: { usageUsd: 0, percentByPlan: { go: 0, 'go-plus': 0, 'go-teams': 0 } },
+    tokens: {},
+    byModel: [],
+    latest: {
+      provider: 'opencode',
+      model: 'deepseek-v4.1-flash',
+      billing: 'opencode',
+      rate: null,
+      rateUsd: { mode: 'flat', inputHit: 0.0024, inputMiss: 0.12, output: 0.48 },
+    },
+  }
+  const tree = badge.component(composeProps(badge.options.inject(), {
+    useProjection: () => view,
+    useSession: (select) => select({ running: false }),
+    t: (key) => key,
+  }))
+  assert.equal(amountText(tree), '$0.60')
+  assert.equal(tree.children[0].props['data-mode'], 'money')
+  assert.equal(
+    tree.children[0].props['aria-label'],
+    'model deepseek-v4.1-flash\n'
+      + 'providerOpenCode · flat · rateHit $0.0024/M · rateMiss $0.12/M · rateOutput $0.48/M',
+  )
+
+  const freeView = {
+    ...view,
+    costUsd: 0,
+    latest: {
+      provider: 'opencode',
+      model: 'deepseek-v4.1-flash-free',
+      billing: 'opencode',
+      rate: null,
+      rateUsd: { mode: 'flat', inputHit: 0, inputMiss: 0, output: 0 },
+    },
+  }
+  const freeTree = badge.component(composeProps(badge.options.inject(), {
+    useProjection: () => freeView,
+    useSession: (select) => select({ running: false }),
+    t: (key) => key,
+  }))
+  assert.equal(amountText(freeTree), '$0.00')
+  assert.equal(
+    freeTree.children[0].props['aria-label'],
+    'model deepseek-v4.1-flash-free\nproviderOpenCode · free',
+  )
+})
+
+test('额度制与按量混用：徽标优先按金额显示，悬浮提示保留额度占比', async () => {
+  const { ctx, slots } = createHarness({ snapshot: READY_CNY })
+  createPlugin(await loadBundle()).apply(ctx)
+  const badge = slots.faceOf('conversation.input.right')
+  const view = {
+    complete: true,
+    cost: 0,
+    costUsd: 1.35,
+    mode: 'money',
+    hasOpenCode: true,
+    quota: { usageUsd: 0.75, percentByPlan: { go: 0.75, 'go-plus': 0.375, 'go-teams': 0.7142857143 } },
+    tokens: {},
+    byModel: [],
+    latest: {
+      provider: 'deepseek-flash',
+      model: 'deepseek-flash',
+      billing: 'official',
+      rate: { mode: 'offpeak', inputHit: 0.02, inputMiss: 1, output: 4 },
+      rateUsd: { mode: 'offpeak', inputHit: 0.003, inputMiss: 0.15, output: 0.6 },
+    },
+  }
+  const tree = badge.component(composeProps(badge.options.inject(), {
+    useProjection: () => view,
+    useSession: (select) => select({ running: false }),
+    t: (key) => key,
+  }))
+  assert.equal(amountText(tree), '$1.35')
+  // 混用后按 USD 显示：官方直连的价卡也切到 USD；并附上额度占比一行。
+  assert.equal(
+    tree.children[0].props['aria-label'],
+    'model deepseek-flash\n'
+      + 'offpeak · rateHit $0.003/M · rateMiss $0.15/M · rateOutput $0.6/M\n'
+      + 'goAllowanceUsed 0.75% · plan.go',
+  )
+})
+
+test('设置行可选择 OpenCode Go 套餐档位并写回 goPlan', async () => {
+  const { ctx, slots, writes } = createHarness({ snapshot: READY_USD })
+  createPlugin(await loadBundle()).apply(ctx)
+  const planRow = slots.registrations.find((entry) => entry.options.id === 'cost-log-goplan')
+  const tree = planRow.component(composeProps(planRow.options.inject(), { t: (key) => key }))
+  assert.equal(tree.props.className, 'dcl-row')
+  const menu = menuOf(tree)
+  assert.deepEqual(Array.from(menu.props.items, (item) => item.id), ['go', 'go-plus', 'go-teams'])
+  assert.equal(menu.props.selectedId, 'go')
+  assert.equal(menu.props.portal, true)
+  const selector = menu.props.anchor
+  assert.equal(selector.props['aria-haspopup'], 'menu')
+  assert.equal(selector.children[0], 'plan.go')
+  menu.props.onSelect('go-plus')
+  assert.deepEqual(writes, [['goPlan', 'go-plus']])
 })

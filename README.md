@@ -1,8 +1,8 @@
 # dsh-cost-log
 
-DSH 插件：在输入框旁显示当前对话的**费用与 Token 用量**，并根据 DeepSeek 官方定价自动计算。
+DSH 插件：在输入框旁显示当前对话的**费用、额度消耗与 Token 用量**。
 
-支持历史对话累计统计，并根据**工作日、夜间、周末及法定节假日**自动匹配对应价格。
+
 
 <p align="center">
   <img src="./docs/assets/cost-badge-preview.jpg" alt="dsh-cost-log 输入框费用徽标演示" width="972">
@@ -10,19 +10,21 @@ DSH 插件：在输入框旁显示当前对话的**费用与 Token 用量**，�
 
 ## 功能
 
-* 💰 显示当前对话累计费用
-* 🔢 显示 Token 用量
-* 📚 自动统计历史对话
-* 🕐 根据日期与时间自动匹配 DeepSeek 对应价格
-* 🖱️ 悬停费用UI可看当前使用的模型与它对应的价格
-* 💱 支持 CNY / USD 两种费用显示
+💰 显示当前对话累计费用
 
-  * 设置 → 通用 → 费用货币
-* `≈` 表示金额只包含可计价的部分
+`≈` 表示只包含可计价的部分
 
 ## 计费范围
 
-仅统计 DSH 内置的 DeepSeek 官方模型。其他模型的调用不计价，UI以 `≈` 标记金额仅含可计价部分。
+仅统计 DeepSeek 模型，按其调用路由计价：
+
+* **DSH 内置官方模型**（`deepseek-official`、`deepseek-account`）：按 DeepSeek 官方价目与时段计费，遵循「费用货币」设置。
+* **OpenCode Go**（`opencode-go`，订阅额度制）：按 OpenCode 官方 Go 价目折算为**月额度消耗百分比**；档位在 设置 → 通用 → OpenCode Go 套餐 选择（Go / Go Plus / Go Teams）。
+* **OpenCode 按量**（`opencode`，含免费模型）：按 OpenCode 官方 USD 价目显示金额。
+
+OpenCode 官方仅公布美元价，涉及 OpenCode 的会话统一以 USD 显示。OpenCode Go 的百分比是**当前会话**消耗占所选档位月额度的比例，不代表账户实际剩余额度。同一对话混用额度制与按量或官方直连模型时，优先按金额（USD）显示。
+
+其他模型不计价，UI 以 `≈` 标记金额（或百分比）仅含可计价部分。
 
 ## 安装
 

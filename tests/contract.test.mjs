@@ -12,6 +12,9 @@ import {
   Config,
   CostLogSettingsSchema,
   DEFAULT_CURRENCY,
+  DEFAULT_GO_PLAN,
+  GO_PLAN_FIELD,
+  GO_PLANS,
   SETTINGS_NAMESPACE,
   costLogProjection,
 } from '../lib/index.js'
@@ -58,7 +61,8 @@ test('投影定义满足现行 ProjectionDefinition 契约', () => {
   // cache 行失效并整体重折；否则旧会话会沿用旧价、只有新步骤用新价。
   // v4：高峰时段排除中国法定节假日。v5：计价范围加入官方账号路由 deepseek-account。
   // v6：补充 2027 年法定节假日。
-  assert.ok(costLogProjection.stateVersion >= 6, '计价规则变更后 stateVersion 应已递增')
+  // v7：接入 OpenCode Go 额度制与 OpenCode 按量/免费模型计价。
+  assert.ok(costLogProjection.stateVersion >= 7, '计价规则变更后 stateVersion 应已递增')
 })
 
 test('投影状态可 JSON 往返并通过 stateSchema（projection cache 前置条件）', () => {
@@ -114,17 +118,31 @@ test('设置命名空间符合 settings registry 的格式要求', () => {
   assert.deepEqual(CURRENCIES, ['CNY', 'USD'])
   assert.equal(DEFAULT_CURRENCY, 'CNY')
   assert.equal(CURRENCY_FIELD, 'currency')
+  assert.deepEqual(GO_PLANS, ['go', 'go-plus', 'go-teams'])
+  assert.equal(DEFAULT_GO_PLAN, 'go')
+  assert.equal(GO_PLAN_FIELD, 'goPlan')
 })
 
 test('设置 schema 可被 describe 序列化，并应用默认值与校验', () => {
   // settings.register 的 describe 面会序列化 schema.toJSON()。
   assert.doesNotThrow(() => JSON.stringify(CostLogSettingsSchema.toJSON()))
-  assert.deepEqual(CostLogSettingsSchema({}), { [CURRENCY_FIELD]: DEFAULT_CURRENCY })
-  assert.deepEqual(CostLogSettingsSchema({ [CURRENCY_FIELD]: 'USD' }), { [CURRENCY_FIELD]: 'USD' })
+  assert.deepEqual(CostLogSettingsSchema({}), {
+    [CURRENCY_FIELD]: DEFAULT_CURRENCY,
+    [GO_PLAN_FIELD]: DEFAULT_GO_PLAN,
+  })
+  assert.deepEqual(CostLogSettingsSchema({ [CURRENCY_FIELD]: 'USD' }), {
+    [CURRENCY_FIELD]: 'USD',
+    [GO_PLAN_FIELD]: DEFAULT_GO_PLAN,
+  })
   assert.throws(() => CostLogSettingsSchema({ [CURRENCY_FIELD]: 'EUR' }))
+  assert.deepEqual(CostLogSettingsSchema({ [GO_PLAN_FIELD]: 'go-plus' }), {
+    [CURRENCY_FIELD]: DEFAULT_CURRENCY,
+    [GO_PLAN_FIELD]: 'go-plus',
+  })
+  assert.throws(() => CostLogSettingsSchema({ [GO_PLAN_FIELD]: 'pro' }))
 })
 
-test('DSH 0.2+ 的设置表单 Config 只暴露 volatile 的货币字段', () => {
+test('DSH 0.2+ 的设置表单 Config 只暴露 volatile 的货币与 Go 套餐字段', () => {
   // 0.2 起设置页按条目 id 投影插件 Config 里标了 .volatile() 的字段；
   // 漏标就会整条不出现在设置页（客户端 configForms 只会拿到 unavailable）。
   assert.equal(typeof Config, 'function')
@@ -132,7 +150,10 @@ test('DSH 0.2+ 的设置表单 Config 只暴露 volatile 的货币字段', () =>
   const value = Config({})
   assert.equal(typeof value[CURRENCY_FIELD].get, 'function')
   assert.equal(value[CURRENCY_FIELD].get(), DEFAULT_CURRENCY)
+  assert.equal(typeof value[GO_PLAN_FIELD].get, 'function')
+  assert.equal(value[GO_PLAN_FIELD].get(), DEFAULT_GO_PLAN)
   assert.throws(() => Config({ [CURRENCY_FIELD]: 'EUR' }))
+  assert.throws(() => Config({ [GO_PLAN_FIELD]: 'pro' }))
   assert.match(JSON.stringify(Config.toJSON()), /"volatile":true/)
 })
 

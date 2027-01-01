@@ -5,9 +5,15 @@ import {
   EFFECTIVE_AT_MS_2,
   costLogProjection,
   familyOf,
+  isOpenCodeGoModel,
+  isOpenCodePaygModel,
+  isOpenCodePeakAt,
+  isOpenCodeProvider,
   isChineseHoliday,
   isOfficialDeepSeekModel,
   isPeakAt,
+  opencodeGoPricePointAt,
+  opencodePricePointAt,
   pricePointAt,
   usdPricePointAt,
 } from '../lib/index.js'
@@ -550,4 +556,234 @@ test('2027 年元旦高峰窗口内的请求按空闲价折叠', () => {
   assert.equal(value.cost, 5) // 空闲：未命中 1 + 输出 4 元
   assert.equal(value.costUsd, 0.75)
   assert.equal(value.latest.rate.mode, 'offpeak')
+})
+
+function pricedStep(state, { provider, model, at, usage: u, turn, step }) {
+  let next = costLogProjection.apply(state, event('request/header', 0, at - 10, {
+    header: { config: { provider, model }, reason: 'initial' },
+  }))
+  next = costLogProjection.apply(next, event('step/start', 1, at, { turn, step }))
+  next = costLogProjection.apply(next, event('assistant/message', 2, at, {
+    turn,
+    step,
+    message: { source: { kind: 'model', provider, model } },
+    usage: u,
+  }))
+  return next
+}
+
+test('OpenCode Go 价目：空闲基础价，工作日高峰 2 倍且不排除中国法定节假日', () => {
+  // 2027-01-01（周五，元旦）北京 10:00 = UTC 02:00：OpenCode 的 multipliers 只看
+  // UTC 星期与小时，不排除中国法定节假日，因此按高峰计。
+  assert.equal(isOpenCodePeakAt(Date.UTC(2027, 0, 1, 2)), true)
+  assert.deepEqual(opencodeGoPricePointAt('deepseek-v4.1-flash', Date.UTC(2027, 0, 1, 2)), {
+    mode: 'peak', inputHit: 0.006, inputMiss: 0.3, output: 1.2,
+  })
+  assert.deepEqual(opencodeGoPricePointAt('deepseek-v4.1-flash-fast', Date.UTC(2027, 0, 1, 6)), {
+    mode: 'peak', inputHit: 0.012, inputMiss: 0.6, output: 2.4,
+  })
+  assert.deepEqual(opencodeGoPricePointAt('deepseek-v4-pro', Date.UTC(2027, 0, 1, 2)), {
+    mode: 'peak', inputHit: 0.044, inputMiss: 1.32, output: 3.96,
+  })
+  // 北京 20:00（UTC 12:00）为空闲时段，输出/未命中/命中按基础价。
+  assert.deepEqual(opencodeGoPricePointAt('deepseek-v4.1-flash', Date.UTC(2027, 0, 1, 12)), {
+    mode: 'offpeak', inputHit: 0.003, inputMiss: 0.15, output: 0.6,
+  })
+  assert.deepEqual(opencodeGoPricePointAt('deepseek-v4.1-flash-fast', Date.UTC(2027, 0, 1, 12)), {
+    mode: 'offpeak', inputHit: 0.006, inputMiss: 0.3, output: 1.2,
+  })
+  assert.deepEqual(opencodeGoPricePointAt('deepseek-v4-pro', Date.UTC(2027, 0, 1, 12)), {
+    mode: 'offpeak', inputHit: 0.022, inputMiss: 0.66, output: 1.98,
+  })
+  // 边界：UTC 周一至周五 [01:00,04:00) 与 [06:00,10:00) 高峰；其余与周末空闲。
+  const at = (h, m = 0, day = 1) => Date.UTC(2027, 0, day, h, m)
+  assert.equal(isOpenCodePeakAt(at(0, 59)), false)
+  assert.equal(isOpenCodePeakAt(at(1, 0)), true)
+  assert.equal(isOpenCodePeakAt(at(3, 59)), true)
+  assert.equal(isOpenCodePeakAt(at(4, 0)), false)
+  assert.equal(isOpenCodePeakAt(at(5, 59)), false)
+  assert.equal(isOpenCodePeakAt(at(6, 0)), true)
+  assert.equal(isOpenCodePeakAt(at(9, 59)), true)
+  assert.equal(isOpenCodePeakAt(at(10, 0)), false)
+  assert.equal(isOpenCodePeakAt(Date.UTC(2027, 0, 2, 2)), false) // 周六
+  assert.equal(isOpenCodePeakAt(Date.UTC(2027, 0, 3, 2)), false) // 周日
+  assert.equal(opencodeGoPricePointAt('unknown-model', Date.UTC(2027, 0, 1, 2)), null)
+})
+
+test('OpenCode 按量价目：固定 USD 价、无峰谷倍率，含免费模型', () => {
+  const peak = Date.UTC(2027, 0, 1, 2)
+  const offpeak = Date.UTC(2027, 0, 1, 12)
+  assert.deepEqual(opencodePricePointAt('deepseek-v4.1-flash', offpeak), {
+    mode: 'flat', inputHit: 0.0024, inputMiss: 0.12, output: 0.48,
+  })
+  // 同一模型在高峰时刻仍为同一个固定价。
+  assert.deepEqual(opencodePricePointAt('deepseek-v4.1-flash', peak), {
+    mode: 'flat', inputHit: 0.0024, inputMiss: 0.12, output: 0.48,
+  })
+  assert.deepEqual(opencodePricePointAt('deepseek-v4.1-flash-fast', peak), {
+    mode: 'flat', inputHit: 0.012, inputMiss: 0.6, output: 1.2,
+  })
+  assert.deepEqual(opencodePricePointAt('deepseek-v4.1-flash-ultra-fast', peak), {
+    mode: 'flat', inputHit: 0.024, inputMiss: 1.2, output: 4.8,
+  })
+  assert.deepEqual(opencodePricePointAt('deepseek-v4-pro', peak), {
+    mode: 'flat', inputHit: 0.145, inputMiss: 1.74, output: 3.48,
+  })
+  assert.deepEqual(opencodePricePointAt('deepseek-v4.1-flash-free', peak), {
+    mode: 'flat', inputHit: 0, inputMiss: 0, output: 0,
+  })
+  assert.equal(opencodePricePointAt('deepseek-v4.1-flash-ultra-fastx', peak), null)
+})
+
+test('OpenCode provider 与模型归类的边界', () => {
+  assert.equal(isOpenCodeGoModel('opencode-go', 'deepseek-v4.1-flash'), true)
+  assert.equal(isOpenCodeGoModel('opencode-go', 'deepseek-v4.1-flash-fast'), true)
+  assert.equal(isOpenCodeGoModel('opencode-go', 'deepseek-v4-pro'), true)
+  assert.equal(isOpenCodeGoModel('opencode-go', 'deepseek-v4.1-flash-free'), false)
+  assert.equal(isOpenCodeGoModel('opencode-go', 'deepseek-chat'), false)
+  assert.equal(isOpenCodePaygModel('opencode', 'deepseek-v4.1-flash'), true)
+  assert.equal(isOpenCodePaygModel('opencode', 'deepseek-v4.1-flash-ultra-fast'), true)
+  assert.equal(isOpenCodePaygModel('opencode', 'deepseek-v4.1-flash-free'), true)
+  assert.equal(isOpenCodePaygModel('opencode', 'deepseek-v4.1-flash-fast'), true)
+  assert.equal(isOpenCodePaygModel('opencode', 'deepseek-v4-pro'), true)
+  assert.equal(isOpenCodePaygModel('opencode-go', 'deepseek-v4.1-flash'), false)
+  assert.equal(isOpenCodeGoModel('opencode', 'deepseek-v4.1-flash'), false)
+  assert.equal(isOpenCodePaygModel('opencode', 'gpt-6'), false)
+  assert.equal(isOpenCodeGoModel('opencode-go2', 'deepseek-v4.1-flash'), false)
+  assert.equal(isOpenCodeProvider('opencode'), true)
+  assert.equal(isOpenCodeProvider('opencode-go'), true)
+  assert.equal(isOpenCodeProvider('opencode-other'), false)
+  assert.equal(isOpenCodeProvider('deepseek-official'), false)
+})
+
+test('OpenCode Go 投影：按官方月限额折算百分比（三档）', () => {
+  // 2027-01-01（周五）北京 20:00（UTC 12:00）空闲。
+  const at = Date.UTC(2027, 0, 1, 12)
+  const state = pricedStep(costLogProjection.init(), {
+    provider: 'opencode-go', model: 'deepseek-v4.1-flash', at,
+    usage: usage(1_000_000, 1_000_000), turn: 1, step: 1,
+  })
+  const value = costLogProjection.wire.view(state)
+  // 空闲：$0.15 输入 + $0.60 输出 = $0.75；收入单位是额度美元，不产生 CNY 现金费用。
+  assert.equal(value.cost, 0)
+  assert.equal(value.costUsd, 0.75)
+  assert.equal(value.mode, 'quota')
+  assert.equal(value.hasOpenCode, true)
+  assert.equal(value.complete, true)
+  assert.equal(value.quota.usageUsd, 0.75)
+  // Flash 月限额：Go $100 / Go Plus $200 / Go Teams $105。
+  assert.equal(value.quota.percentByPlan.go, 0.75)
+  assert.equal(value.quota.percentByPlan['go-plus'], 0.375)
+  assert.equal(value.quota.percentByPlan['go-teams'], 0.7142857143)
+  assert.equal(value.byModel[0].priced, true)
+  assert.equal(value.latest.billing, 'opencode-go')
+  assert.equal(value.latest.rate, null)
+  assert.equal(value.latest.rateUsd.mode, 'offpeak')
+})
+
+test('OpenCode Go 投影：同一会话跨模型共用额度，百分比按各自月限额相加', () => {
+  const at = Date.UTC(2027, 0, 1, 12) // 空闲
+  let state = costLogProjection.init()
+  state = pricedStep(state, {
+    provider: 'opencode-go', model: 'deepseek-v4.1-flash', at,
+    usage: usage(1_000_000, 1_000_000), turn: 1, step: 1,
+  }) // $0.75，Go 额度 0.75%
+  state = pricedStep(state, {
+    provider: 'opencode-go', model: 'deepseek-v4-pro', at,
+    usage: usage(1_000_000, 1_000_000), turn: 1, step: 2,
+  }) // $0.66 + $1.98 = $2.64；Go $15 月限额 -> 17.6%
+  const value = costLogProjection.wire.view(state)
+  assert.equal(value.costUsd, 3.39)
+  assert.equal(value.mode, 'quota')
+  assert.equal(value.quota.usageUsd, 3.39)
+  assert.equal(value.quota.percentByPlan.go, 18.35)
+  assert.equal(value.quota.percentByPlan['go-plus'], 4.775)
+  assert.equal(value.quota.percentByPlan['go-teams'], 13.9142857143)
+})
+
+test('OpenCode 按量投影：按 USD 金额计费，免费模型零价且完整计价', () => {
+  const at = Date.UTC(2027, 0, 1, 2) // 高峰时段，但按量价无倍率
+  let state = pricedStep(costLogProjection.init(), {
+    provider: 'opencode', model: 'deepseek-v4.1-flash', at,
+    usage: usage(1_000_000, 1_000_000), turn: 1, step: 1,
+  })
+  let value = costLogProjection.wire.view(state)
+  // 按量：$0.12 输入 + $0.48 输出 = $0.60，不随峰谷变化。
+  assert.equal(value.costUsd, 0.6)
+  assert.equal(value.cost, 0)
+  assert.equal(value.mode, 'money')
+  assert.equal(value.hasOpenCode, true)
+  assert.equal(value.complete, true)
+  assert.equal(value.quota.usageUsd, 0)
+  assert.equal(value.byModel[0].priced, true)
+  assert.equal(value.latest.billing, 'opencode')
+  assert.equal(value.latest.rateUsd.mode, 'flat')
+
+  state = pricedStep(costLogProjection.init(), {
+    provider: 'opencode', model: 'deepseek-v4.1-flash-free', at,
+    usage: usage(1_000_000, 1_000_000), turn: 1, step: 1,
+  })
+  value = costLogProjection.wire.view(state)
+  assert.equal(value.costUsd, 0)
+  assert.equal(value.cost, 0)
+  assert.equal(value.complete, true)
+  assert.equal(value.mode, 'money')
+  assert.equal(value.byModel[0].priced, true)
+  assert.equal(value.latest.rateUsd.output, 0)
+})
+
+test('模型混用：额度制 + 按量时优先按金额，金额合并两者', () => {
+  const at = Date.UTC(2027, 0, 1, 12) // 空闲
+  let state = costLogProjection.init()
+  state = pricedStep(state, {
+    provider: 'opencode-go', model: 'deepseek-v4.1-flash', at,
+    usage: usage(1_000_000, 1_000_000), turn: 1, step: 1,
+  }) // 额度等值 $0.75
+  state = pricedStep(state, {
+    provider: 'opencode', model: 'deepseek-v4.1-flash', at,
+    usage: usage(1_000_000, 1_000_000), turn: 1, step: 2,
+  }) // 按量 $0.60
+  const value = costLogProjection.wire.view(state)
+  assert.equal(value.mode, 'money')
+  assert.equal(value.hasOpenCode, true)
+  assert.equal(value.costUsd, 1.35)
+  assert.equal(value.cost, 0)
+  assert.equal(value.complete, true)
+  assert.equal(value.quota.usageUsd, 0.75)
+  assert.equal(value.quota.percentByPlan.go, 0.75)
+})
+
+test('模型混用：OpenCode Go + 官方直连时优先按金额（USD 合并两者）', () => {
+  const at = Date.UTC(2027, 0, 1, 12) // 空闲（也是 2027 元旦，对官方直连为空闲）
+  let state = costLogProjection.init()
+  state = pricedStep(state, {
+    provider: 'opencode-go', model: 'deepseek-v4.1-flash', at,
+    usage: usage(1_000_000, 1_000_000), turn: 1, step: 1,
+  }) // 额度等值 $0.75
+  state = pricedStep(state, {
+    provider: 'deepseek-official', model: 'deepseek-flash', at,
+    usage: usage(1_000_000, 1_000_000), turn: 1, step: 2,
+  }) // 官方直连空闲：CNY 5 元；USD $0.15 + $0.60 = $0.75
+  const value = costLogProjection.wire.view(state)
+  assert.equal(value.mode, 'money')
+  assert.equal(value.hasOpenCode, true)
+  assert.equal(value.cost, 5)
+  assert.equal(value.costUsd, 1.5)
+  assert.equal(value.complete, true)
+  assert.equal(value.quota.usageUsd, 0.75)
+})
+
+test('未知 OpenCode 模型不猜价并计入未计价', () => {
+  const at = Date.UTC(2027, 0, 1, 2)
+  const state = pricedStep(costLogProjection.init(), {
+    provider: 'opencode', model: 'gpt-6', at,
+    usage: usage(1_000_000, 1_000_000), turn: 1, step: 1,
+  })
+  const value = costLogProjection.wire.view(state)
+  assert.equal(value.mode, 'money')
+  assert.equal(value.hasOpenCode, true)
+  assert.equal(value.complete, false)
+  assert.equal(value.costUsd, 0)
+  assert.equal(value.quota.usageUsd, 0)
+  assert.equal(value.byModel[0].priced, false)
 })
